@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>KB-GemINI 完整系統原型 (拖曳互動版)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #f8fafc;
+        }
+        
+        /* 畫布特定樣式 */
+        #canvas-wrapper {
+            height: 600px;
+            width: 100%;
+        }
+        .note-card {
+            user-select: none;
+            touch-action: none; /* 防止觸控裝置上的滾動干擾拖曳 */
+        }
+        .note-card:active {
+            cursor: grabbing;
+        }
+
+        /* 昇華引擎列表樣式 */
+        .rise-card {
+            transition: all 0.2s ease;
+            cursor: pointer;
+            border: 2px solid transparent;
+        }
+        .rise-card:hover {
+            background-color: #f8fafc;
+        }
+        .rise-card.selected {
+            border-color: #9333ea;
+            background-color: #faf5ff;
+            box-shadow: 0 4px 6px -1px rgba(147, 51, 234, 0.1);
+        }
+        .rise-card.selected .check-icon {
+            opacity: 1;
+        }
+
+        /* Chart.js 容器樣式 */
+        .chart-container {
+            position: relative;
+            width: 100%;
+            max-width: 800px;
+            margin: 0 auto;
+            height: 350px;
+        }
+
+        /* 分頁導航樣式 */
+        .nav-btn.active {
+            color: #4f46e5;
+            border-bottom: 2px solid #4f46e5;
+            background-color: #eef2ff;
+        }
+        
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        .animate-spin-slow {
+            animation: spin 3s linear infinite;
+        }
+    </style>
+</head>
+<body class="flex flex-col min-h-screen">
+
+    <!-- 頂部導航欄 -->
+    <header class="bg-white shadow-sm sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex justify-between items-center py-4">
+                <div class="flex items-center gap-2">
+                    <span class="bg-indigo-600 text-white p-1 rounded">KB</span>
+                    <h1 class="text-xl font-bold text-slate-800">GemINI 知識建構系統</h1>
+                </div>
+                <div class="text-xs text-slate-500 hidden sm:block">
+                    AI 角色：思考鷹架 (Scaffold) & 連結者 (Connector)
+                </div>
+            </div>
+            
+            <nav class="flex space-x-1 overflow-x-auto">
+                <button onclick="switchTab('canvas')" id="btn-canvas" class="nav-btn active flex-1 py-3 text-sm font-medium text-slate-500 hover:text-slate-700 transition-colors">
+                    🏛️ 觀點畫布 (Canvas)
+                </button>
+                <button onclick="switchTab('editor')" id="btn-editor" class="nav-btn flex-1 py-3 text-sm font-medium text-slate-500 hover:text-slate-700 transition-colors">
+                    📝 智能編輯器 (Editor)
+                </button>
+                <button onclick="switchTab('rise')" id="btn-rise" class="nav-btn flex-1 py-3 text-sm font-medium text-slate-500 hover:text-slate-700 transition-colors">
+                    🦅 昇華引擎 (Rise-Above)
+                </button>
+                <button onclick="switchTab('mirror')" id="btn-mirror" class="nav-btn flex-1 py-3 text-sm font-medium text-slate-500 hover:text-slate-700 transition-colors">
+                    🪞 鏡像評量 (Mirror)
+                </button>
+            </nav>
+        </div>
+    </header>
+
+    <main class="flex-grow max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6">
+
+        <!-- 模組一：觀點畫布 (Canvas) -->
+        <section id="view-canvas" class="space-y-4 animate-in fade-in duration-300">
+            <div class="bg-white p-4 rounded-lg border border-slate-200 mb-4">
+                <h2 class="font-bold text-lg text-slate-800">模組一：觀點畫布與語意聚類</h2>
+                <p class="text-sm text-slate-600">現在您可以<strong class="text-indigo-600">自由拖曳</strong>任何筆記，連線會自動跟隨。點擊按鈕可體驗 AI 動態分群。</p>
+            </div>
+
+            <div id="canvas-wrapper" class="relative overflow-hidden bg-slate-50 border border-slate-300 rounded-xl shadow-inner cursor-default">
+                <div class="absolute top-4 right-4 z-20">
+                    <button id="cluster-button" class="flex items-center gap-2 px-4 py-2 rounded-full shadow bg-white text-slate-700 border border-slate-300 hover:bg-purple-50 transition-all text-sm font-medium">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 11.4a2 2 0 1 0 2 2 2 2 0 0 0 -2 -2z"></path><path d="M12 11.4a2 2 0 1 0 2 2 2 2 0 0 0 -2 -2z"></path><path d="M22 12a10 10 0 1 1 -20 0 10 10 0 0 1 20 0z"></path></svg>
+                        <span>啟動 Gemini 語意聚類</span>
+                    </button>
+                </div>
+                <!-- 注意：筆記容器 notes-container 將作為座標參考基準 -->
+                <div id="canvas-area" class="w-full h-full relative">
+                    <svg id="connection-svg" class="absolute inset-0 w-full h-full pointer-events-none z-0"></svg>
+                    <div id="notes-container" class="relative w-full h-full z-10"></div>
+                    <div id="cluster-labels" class="z-0"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 模組二：智能編輯器 (Editor) -->
+        <section id="view-editor" class="hidden space-y-6 animate-in fade-in duration-300">
+            <div class="bg-white p-6 rounded-lg shadow-sm border border-slate-200">
+                <h2 class="text-xl font-bold text-slate-800 mb-2">📝 智能編輯器 (The Intelligent Editor)</h2>
+                <p class="text-slate-600 mb-4 text-sm">AI 擔任「後設認知教練」，在學生輸入時即時提供鷹架與詞彙建議，而非直接代寫。</p>
+                <!-- Editor Content -->
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                    <div class="bg-slate-50 p-6 rounded-xl border border-slate-200 relative">
+                        <div class="flex items-center justify-between mb-3">
+                            <span class="text-xs font-bold text-slate-500 uppercase tracking-wider">Editor Simulation</span>
+                            <div class="flex gap-2"><span class="px-2 py-1 bg-indigo-100 text-indigo-700 text-xs rounded-full font-bold border border-indigo-200">⚡ 延伸建構</span></div>
+                        </div>
+                        <div class="relative">
+                            <textarea id="mockEditor" class="w-full h-64 p-4 text-base border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 resize-none bg-white text-slate-700 leading-relaxed" placeholder="在此輸入您的想法..."></textarea>
+                            <div id="aiPopupContainer" class="absolute top-12 right-4 w-64 space-y-3 pointer-events-none"></div>
+                        </div>
+                        <div class="mt-4 flex justify-between items-center">
+                            <button onclick="simulateTyping()" class="bg-emerald-600 hover:bg-emerald-700 text-white text-sm px-5 py-2.5 rounded shadow transition flex items-center gap-2"><span>▶️</span> 模擬輸入與 AI 偵測</button>
+                            <button onclick="resetEditor()" class="text-slate-400 hover:text-slate-600 text-sm">清除重置</button>
+                        </div>
+                    </div>
+                    <div class="space-y-4">
+                        <div class="p-4 bg-white border-l-4 border-amber-500 shadow-sm rounded-r">
+                            <h4 class="font-bold text-slate-800 text-sm flex items-center gap-2">專家詞彙轉化</h4>
+                            <p class="text-xs text-slate-600 mt-1">當學生輸入口語化描述（如「吃陽光」），AI 提示轉化為學科術語（如「光合作用」）。</p>
+                        </div>
+                        <div class="p-4 bg-white border-l-4 border-blue-500 shadow-sm rounded-r">
+                            <h4 class="font-bold text-slate-800 text-sm flex items-center gap-2">引用與連結建議</h4>
+                            <p class="text-xs text-slate-600 mt-1">AI 掃描舊文，建議引用相關同學的筆記，促進社群知識的對稱性進步。</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 模組三：昇華引擎 (Rise-Above) -->
+        <section id="view-rise" class="hidden space-y-0 h-[600px] flex flex-col md:flex-row gap-6 animate-in fade-in duration-300">
+            <div class="w-full md:w-1/2 flex flex-col h-full bg-slate-50 rounded-xl border border-slate-200 overflow-hidden">
+                <div class="p-4 bg-white border-b border-slate-200 flex justify-between items-center z-20 shadow-sm">
+                    <div>
+                        <h2 class="font-bold text-slate-800 flex items-center gap-2">
+                            <svg class="w-5 h-5 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"></path></svg>
+                            具潛力觀點偵測
+                        </h2>
+                        <p class="text-xs text-slate-500 mt-1">AI 依主題自動分群，勾選全選以批量操作</p>
+                    </div>
+                    <span id="selected-count" class="text-xs font-bold bg-slate-200 text-slate-600 px-2 py-1 rounded-full">已選取 0 篇</span>
+                </div>
+                <div id="rise-notes-list" class="flex-1 overflow-y-auto p-4 custom-scrollbar"></div>
+            </div>
+            <div class="w-full md:w-1/2 flex flex-col h-full bg-white rounded-xl border border-purple-100 shadow-lg overflow-hidden">
+                <div class="p-4 bg-gradient-to-r from-purple-50 to-white border-b border-purple-100">
+                    <h2 class="font-bold text-slate-800 flex items-center gap-2">
+                        <svg class="w-5 h-5 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z"></path></svg>
+                        Gemini 昇華輔助 (Synthesis)
+                    </h2>
+                    <p class="text-xs text-purple-600/70 mt-1">選取左側具關聯或矛盾的觀點，AI 將協助您撰寫更高層次的理論。</p>
+                </div>
+                <div class="flex-1 relative p-6 bg-slate-50/30">
+                    <div id="rise-empty-state" class="absolute inset-0 flex flex-col items-center justify-center text-slate-400 p-8 text-center">
+                        <svg class="w-16 h-16 mb-4 opacity-20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path></svg>
+                        <p class="text-sm">請從左側清單中選擇主題<br>或勾選至少 2 篇筆記以啟動</p>
+                    </div>
+                    <div id="rise-loading-state" class="hidden absolute inset-0 flex flex-col items-center justify-center bg-white/80 backdrop-blur-sm z-10">
+                        <svg class="w-10 h-10 text-purple-600 animate-spin-slow mb-3" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48l2.83 2.83M2 12h4m12 0h4M4.93 19.07l2.83-2.83m8.48-8.48l2.83-2.83"/></svg>
+                        <p class="text-sm font-bold text-purple-800">Gemini 正在分析觀點間的邏輯關係...</p>
+                    </div>
+                    <div id="rise-result-state" class="hidden h-full flex flex-col">
+                        <div class="bg-yellow-50 border border-yellow-100 p-4 rounded-lg mb-4 flex-1 overflow-y-auto">
+                            <div class="flex items-center gap-2 mb-2">
+                                <span class="bg-yellow-200 text-yellow-800 text-[10px] px-2 py-0.5 rounded-full font-bold">DRAFT</span>
+                                <span class="text-xs text-yellow-800 font-bold">AI 建議草稿</span>
+                            </div>
+                            <p id="synthesis-text" class="text-sm text-slate-700 leading-relaxed whitespace-pre-line font-medium"></p>
+                        </div>
+                        <div class="mt-auto">
+                            <textarea class="w-full p-3 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-purple-500 focus:border-purple-500 resize-none h-24" placeholder="參考 AI 的建議，在此撰寫您的昇華觀點..."></textarea>
+                            <button class="w-full mt-3 bg-purple-600 hover:bg-purple-700 text-white font-bold py-2 px-4 rounded-lg transition-colors flex items-center justify-center gap-2"><span>🚀</span> 發布昇華觀點 (Rise-Above)</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="p-4 border-t border-slate-200 bg-white">
+                    <button id="btn-generate-rise" onclick="generateSynthesis()" disabled class="w-full bg-slate-200 text-slate-400 font-bold py-3 px-4 rounded-lg transition-all disabled:cursor-not-allowed">✨ 生成昇華摘要</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- 模組四：鏡像評量 (Mirror) -->
+        <section id="view-mirror" class="hidden space-y-6 animate-in fade-in duration-300">
+            <div class="bg-white p-6 rounded-lg shadow-sm border border-slate-200">
+                <h2 class="text-xl font-bold text-slate-800 mb-2">🪞 鏡像評量儀表板 (The Mirror Assessment)</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-8 items-center">
+                    <div><div class="chart-container"><canvas id="radarChart"></canvas></div></div>
+                    <div class="space-y-4">
+                        <div class="bg-orange-50 p-5 rounded-lg border-l-4 border-orange-500">
+                            <h4 class="font-bold text-orange-900 text-sm mb-2">🤖 AI 成長教練建議</h4>
+                            <p class="text-sm text-orange-800 leading-relaxed">「分析顯示，你非常擅長 <strong>提出疑問</strong> (Questioning)，但在 <strong>延伸建構</strong> (Building) 上的貢獻較少。知識的價值在於連結，下週試著多回應同學的筆記看看？」</p>
+                        </div>
+                        <div class="grid grid-cols-2 gap-4">
+                            <div class="bg-white border border-slate-200 p-3 rounded-lg text-center"><div class="text-2xl font-bold text-indigo-600">15</div><div class="text-xs text-slate-500">引用他人次數</div></div>
+                            <div class="bg-white border border-slate-200 p-3 rounded-lg text-center"><div class="text-2xl font-bold text-rose-500">9</div><div class="text-xs text-slate-500">觀點被引用次數</div></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <script>
+        // --- 拖曳狀態變數 ---
+        let isDragging = false;
+        let draggedNoteId = null;
+        let dragOffset = { x: 0, y: 0 };
+
+        // --- 1. 數據與基礎配置 ---
+        const INITIAL_DATA = [
+            { id: '1', author: '小明', content: '為什麼樹葉是綠色的？', type: 'question', x: 100, y: 100, cluster: 'A', connections: ['2'], heat: 8, replies: 3 },
+            { id: '2', author: '小華', content: '我覺得是因為裡面有色素，像顏料一樣。', type: 'theory', x: 150, y: 250, cluster: 'A', connections: ['3', '4'], heat: 12, replies: 4 },
+            { id: '3', author: '小美', content: '我在書上看到這叫葉綠素，它會反射綠光。', type: 'evidence', x: 300, y: 300, cluster: 'A', connections: [], heat: 16, replies: 1 },
+            { id: '4', author: '阿強', content: '但是秋天葉子會變紅，是不是色素死掉了？', type: 'build', x: 120, y: 400, cluster: 'B', connections: [], heat: 22, replies: 5 },
+            { id: '5', author: '老師', content: '這是光合作用的關鍵機制。', type: 'refine', x: 500, y: 150, cluster: 'A', connections: [], heat: 7, replies: 3 },
+            { id: '6', author: '小林', content: '如果光是能量，那植物是怎麼把光"吃"進去的？', type: 'question', x: 600, y: 350, cluster: 'C', connections: [], heat: 18, replies: 2 },
+        ];
+        const CLUSTER_TITLES = { 'A': '色素與結構', 'B': '變化機制', 'C': '能量轉換' };
+        const noteConfig = {
+            question: { color: 'bg-red-100 text-red-700 border-red-200', label: '待解疑問', icon: '<path d="M9.09 10a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/> <path d="M12 17v.01"/>' },
+            build: { color: 'bg-blue-100 text-blue-700 border-blue-200', label: '延伸建構', icon: '<path d="M13 2v12l-5 -5l-5 5"/> <path d="M18 10h-2"/> <path d="M18 14h-2"/> <path d="M18 18h-2"/> <path d="M22 12h-2"/> <path d="M22 16h-2"/> <path d="M22 20h-2"/>' },
+            refine: { color: 'bg-yellow-100 text-yellow-700 border-yellow-200', label: '精進觀點', icon: '<path d="M15 17h5a2 2 0 0 0 2 -2v-4a2 2 0 0 0 -2 -2h-5"/> <path d="M18 8v-2a2 2 0 1 0 -2 2"/> <path d="M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/> <path d="M12 12v4"/> <path d="M12 17v.01"/>' },
+            evidence: { color: 'bg-green-100 text-green-700 border-green-200', label: '提出反證/證據', icon: '<path d="M20 15v4a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2v-4"/> <path d="M7 9l5 -5l5 5"/> <path d="M12 4v12"/>' },
+            theory: { color: 'bg-purple-100 text-purple-700 border-purple-200', label: '提出理論', icon: '<path d="M9 18h6"/> <path d="M10 18v3"/> <path d="M14 18v3"/> <path d="M12 3l-4 6h8z"/>' }
+        };
+        function getScaffoldBadgeHtml(type) {
+            const config = noteConfig[type] || noteConfig.question;
+            return `<span class="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border ${config.color}"><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/>${config.icon}</svg>${config.label}</span>`;
+        }
+
+        // --- 昇華引擎邏輯 (Rise-Above) ---
+        let selectedRiseNotes = [];
+        function renderRiseList() {
+            const container = document.getElementById('rise-notes-list');
+            container.innerHTML = ''; 
+            const clusters = ['A', 'B', 'C'];
+            clusters.forEach(clusterKey => {
+                const clusterNotes = INITIAL_DATA.filter(n => n.cluster === clusterKey);
+                if (clusterNotes.length === 0) return;
+                const section = document.createElement('div');
+                section.className = 'mb-6';
+                const title = CLUSTER_TITLES[clusterKey] || `主題 ${clusterKey}`;
+                const header = document.createElement('div');
+                header.className = 'flex items-center justify-between mb-3 px-1 sticky top-0 bg-slate-50/95 backdrop-blur z-10 py-2 border-b border-slate-200/50';
+                header.innerHTML = `
+                    <div class="flex items-center gap-2 group cursor-pointer" onclick="toggleClusterSelection('${clusterKey}')">
+                        <div class="relative flex items-center">
+                            <input type="checkbox" id="cb-cluster-${clusterKey}" class="peer h-4 w-4 cursor-pointer appearance-none rounded border border-slate-300 bg-white checked:border-purple-600 checked:bg-purple-600 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:ring-offset-1 transition-all" onclick="event.stopPropagation(); toggleClusterSelection('${clusterKey}')">
+                            <svg class="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-white opacity-0 peer-checked:opacity-100 transition-opacity" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                        </div>
+                        <label class="text-xs font-bold text-slate-600 uppercase tracking-wider cursor-pointer group-hover:text-purple-700 transition-colors">${title} (${clusterKey})</label>
+                    </div>
+                    <span class="text-[10px] font-mono text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded">${clusterNotes.length}</span>
+                `;
+                section.appendChild(header);
+                const notesContainer = document.createElement('div');
+                notesContainer.className = 'space-y-2 pl-3 border-l-2 border-slate-200 ml-2';
+                notesContainer.id = `group-${clusterKey}`;
+                clusterNotes.forEach(note => {
+                    const el = document.createElement('div');
+                    el.className = `rise-card bg-white p-3 rounded-lg border border-slate-200 relative group`;
+                    el.dataset.id = note.id;
+                    el.dataset.cluster = clusterKey;
+                    el.onclick = () => toggleRiseSelection(note.id, el, clusterKey);
+                    if (selectedRiseNotes.includes(note.id)) el.classList.add('selected');
+                    el.innerHTML = `
+                        <div class="flex justify-between items-start mb-2">${getScaffoldBadgeHtml(note.type)}<div class="flex items-center gap-2 text-xs text-slate-400"><span class="flex items-center gap-0.5">🔥 ${note.heat}</span></div></div>
+                        <p class="text-sm text-slate-700 mb-2 line-clamp-2">${note.content}</p>
+                        <div class="flex justify-between items-center"><span class="text-xs bg-slate-100 text-slate-500 px-2 py-0.5 rounded">@${note.author}</span><div class="check-icon w-5 h-5 bg-purple-600 rounded-full flex items-center justify-center text-white opacity-0 transition-opacity group-hover:opacity-30 ${selectedRiseNotes.includes(note.id) ? '!opacity-100' : ''}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg></div></div>
+                    `;
+                    notesContainer.appendChild(el);
+                });
+                section.appendChild(notesContainer);
+                container.appendChild(section);
+            });
+        }
+        function toggleRiseSelection(id, element, clusterKey) {
+            if (selectedRiseNotes.includes(id)) {
+                selectedRiseNotes = selectedRiseNotes.filter(n => n !== id);
+                element.classList.remove('selected');
+                element.querySelector('.check-icon').classList.remove('!opacity-100');
+            } else {
+                selectedRiseNotes.push(id);
+                element.classList.add('selected');
+                element.querySelector('.check-icon').classList.add('!opacity-100');
+            }
+            updateClusterCheckbox(clusterKey);
+            updateRiseUI();
+        }
+        function toggleClusterSelection(clusterKey) {
+            const clusterNotes = INITIAL_DATA.filter(n => n.cluster === clusterKey);
+            const clusterIds = clusterNotes.map(n => n.id);
+            const checkbox = document.getElementById(`cb-cluster-${clusterKey}`);
+            if (!event.target.matches('input')) checkbox.checked = !checkbox.checked;
+            const isChecking = checkbox.checked;
+            if (isChecking) {
+                clusterIds.forEach(id => {
+                    if (!selectedRiseNotes.includes(id)) {
+                        selectedRiseNotes.push(id);
+                        const el = document.querySelector(`.rise-card[data-id="${id}"]`);
+                        if(el) { el.classList.add('selected'); el.querySelector('.check-icon').classList.add('!opacity-100'); }
+                    }
+                });
+            } else {
+                selectedRiseNotes = selectedRiseNotes.filter(id => !clusterIds.includes(id));
+                clusterIds.forEach(id => {
+                    const el = document.querySelector(`.rise-card[data-id="${id}"]`);
+                    if(el) { el.classList.remove('selected'); el.querySelector('.check-icon').classList.remove('!opacity-100'); }
+                });
+            }
+            updateRiseUI();
+        }
+        function updateClusterCheckbox(clusterKey) {
+            const clusterNotes = INITIAL_DATA.filter(n => n.cluster === clusterKey);
+            const clusterIds = clusterNotes.map(n => n.id);
+            const checkbox = document.getElementById(`cb-cluster-${clusterKey}`);
+            const allSelected = clusterIds.every(id => selectedRiseNotes.includes(id));
+            if (checkbox) checkbox.checked = allSelected;
+        }
+        function updateRiseUI() {
+            document.getElementById('selected-count').innerText = `已選取 ${selectedRiseNotes.length} 篇`;
+            const btn = document.getElementById('btn-generate-rise');
+            if (selectedRiseNotes.length >= 2) {
+                btn.disabled = false;
+                btn.classList.remove('bg-slate-200', 'text-slate-400');
+                btn.classList.add('bg-purple-600', 'text-white', 'hover:bg-purple-700', 'shadow-md');
+                btn.innerHTML = `✨ 生成昇華摘要 (基於 ${selectedRiseNotes.length} 篇觀點)`;
+            } else {
+                btn.disabled = true;
+                btn.classList.add('bg-slate-200', 'text-slate-400');
+                btn.classList.remove('bg-purple-600', 'text-white', 'hover:bg-purple-700', 'shadow-md');
+                btn.innerText = `✨ 生成昇華摘要 (請至少選 2 篇)`;
+            }
+        }
+        function generateSynthesis() {
+            document.getElementById('rise-empty-state').classList.add('hidden');
+            document.getElementById('rise-result-state').classList.add('hidden');
+            document.getElementById('rise-loading-state').classList.remove('hidden');
+            document.getElementById('btn-generate-rise').disabled = true;
+            setTimeout(() => {
+                const notes = INITIAL_DATA.filter(n => selectedRiseNotes.includes(n.id));
+                const authors = [...new Set(notes.map(n => n.author))].join('、');
+                let commonTheme = "葉子顏色與光線";
+                if(notes.some(n => n.content.includes("光合作用"))) commonTheme = "能量轉換機制";
+                const synthesisText = `🔍 **Gemini 綜合分析報告**：\n\n**1. 觀點匯流**：\n在您選取的 ${notes.length} 篇筆記中（來自 ${authors}），大家共同關注的核心議題是 **「${commonTheme}」**。其中 [${notes[0].author}] 與 [${notes[1] ? notes[1].author : notes[0].author}] 的觀察顯示出了高度的關聯性。\n\n**2. 偵測到認知衝突**：\n值得注意的是，雖然大家都同意色素的重要性，但對於「季節變化」的影響（如 [${notes[notes.length-1].author}] 所提）尚未有統一的解釋。\n\n**3. 建議昇華方向 (Rise-Above Strategy)**：\n建議我們可以嘗試建立一個更上層的理論：**「植物如何透過調節色素濃度來適應環境光線的變化？」**`;
+                document.getElementById('rise-loading-state').classList.add('hidden');
+                document.getElementById('rise-result-state').classList.remove('hidden');
+                let formattedText = synthesisText;
+                if (typeof marked !== 'undefined' && marked.parse) { formattedText = marked.parse(synthesisText); }
+                else { formattedText = synthesisText.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/\n/g, '<br>'); }
+                document.getElementById('synthesis-text').innerHTML = formattedText;
+            }, 2500);
+        }
+
+        // --- 觀點畫布邏輯 (Canvas) ---
+        let displayNotes = JSON.parse(JSON.stringify(INITIAL_DATA)).map(n => ({...n, targetX: n.x, targetY: n.y}));
+        let isClustered = false;
+        
+        function initCanvasDom() {
+            const container = document.getElementById('notes-container');
+            container.innerHTML = ''; 
+            displayNotes.forEach(note => {
+                const el = document.createElement('div');
+                el.id = `note-${note.id}`;
+                el.className = 'absolute w-64 p-4 bg-white rounded-lg shadow-md border border-slate-200 cursor-grab note-card group active:cursor-grabbing';
+                el.style.transform = `translate(${note.x}px, ${note.y}px)`;
+                el.innerHTML = `<div class="flex justify-between items-start mb-2">${getScaffoldBadgeHtml(note.type)}<div class="w-6 h-6 rounded-full bg-slate-100 flex items-center justify-center text-xs text-slate-500">${note.author[0]}</div></div><p class="text-sm text-slate-700 font-medium">${note.content}</p>`;
+                // 添加拖曳事件
+                el.addEventListener('mousedown', (e) => handleMouseDown(e, note.id));
+                container.appendChild(el);
+            });
+            // 全局拖曳事件
+            window.addEventListener('mousemove', handleMouseMove);
+            window.addEventListener('mouseup', handleMouseUp);
+        }
+
+        function handleMouseDown(e, id) {
+            isDragging = true;
+            draggedNoteId = id;
+            const note = displayNotes.find(n => n.id === id);
+            const container = document.getElementById('notes-container');
+            const rect = container.getBoundingClientRect();
+            // 計算滑鼠相對於筆記左上角的偏移量
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+            dragOffset.x = mouseX - note.x;
+            dragOffset.y = mouseY - note.y;
+            // 視覺回饋
+            const el = document.getElementById(`note-${id}`);
+            el.style.zIndex = 50;
+        }
+
+        function handleMouseMove(e) {
+            if (!isDragging || !draggedNoteId) return;
+            e.preventDefault();
+            const container = document.getElementById('notes-container');
+            const rect = container.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+            const note = displayNotes.find(n => n.id === draggedNoteId);
+            if (note) {
+                // 即時更新目標位置與當前位置
+                note.targetX = mouseX - dragOffset.x;
+                note.targetY = mouseY - dragOffset.y;
+                note.x = note.targetX; 
+                note.y = note.targetY;
+            }
+        }
+
+        function handleMouseUp() {
+            if (draggedNoteId) {
+                const el = document.getElementById(`note-${draggedNoteId}`);
+                if(el) el.style.zIndex = '';
+            }
+            isDragging = false;
+            draggedNoteId = null;
+        }
+
+        function updateClusterLabels() {
+            const container = document.getElementById('cluster-labels');
+            container.innerHTML = '';
+            if (isClustered) {
+                const labels = [{ content: '色素與結構 (A)', top: 150, left: '20%' }, { content: '變化機制 (B)', top: 450, left: '20%' }, { content: '能量轉換 (C)', top: 300, left: '70%' }];
+                labels.forEach(label => {
+                    const el = document.createElement('div');
+                    el.className = 'absolute text-purple-600/20 text-4xl font-bold font-serif pointer-events-none animate-[fadeIn_1s_ease-out] whitespace-nowrap';
+                    el.style.top = `${label.top}px`;
+                    el.style.left = label.left;
+                    el.textContent = label.content;
+                    container.appendChild(el);
+                });
+            }
+        }
+        function lerp(start, end, factor) { return start + (end - start) * factor; }
+        function animationLoop() {
+            const svgContainer = document.getElementById('connection-svg');
+            let svgContent = `<defs><marker id="arrowhead" markerWidth="10" markerHeight="7" refX="28" refY="3.5" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#cbd5e1" /></marker></defs>`;
+            displayNotes.forEach(note => {
+                // 如果正在拖曳該筆記，跳過 lerp 插值，直接使用滑鼠位置
+                if (isDragging && note.id === draggedNoteId) {
+                    // do nothing, handleMouseMove sets x/y
+                } else {
+                    if (Math.abs(note.targetX - note.x) > 0.5 || Math.abs(note.targetY - note.y) > 0.5) {
+                        note.x = lerp(note.x, note.targetX, 0.08);
+                        note.y = lerp(note.y, note.targetY, 0.08);
+                    } else {
+                        note.x = note.targetX;
+                        note.y = note.targetY;
+                    }
+                }
+                const el = document.getElementById(`note-${note.id}`);
+                if (el) el.style.transform = `translate(${note.x}px, ${note.y}px)`;
+            });
+            displayNotes.forEach(note => {
+                note.connections.forEach(targetId => {
+                    const target = displayNotes.find(n => n.id === targetId);
+                    if (!target) return;
+                    const x1 = note.x + 128; const y1 = note.y + 50; 
+                    const x2 = target.x + 128; const y2 = target.y + 50;
+                    svgContent += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#cbd5e1" stroke-width="2" stroke-dasharray="4" marker-end="url(#arrowhead)"/>`;
+                });
+            });
+            svgContainer.innerHTML = svgContent;
+            requestAnimationFrame(animationLoop);
+        }
+        function toggleCluster() {
+            isClustered = !isClustered;
+            const btn = document.getElementById('cluster-button');
+            const wrapper = document.getElementById('canvas-area');
+            const w = wrapper.clientWidth; const h = wrapper.clientHeight;
+            const centers = [{x: w * 0.2, y: h * 0.25}, {x: w * 0.2, y: h * 0.75}, {x: w * 0.75, y: h * 0.5}];
+            displayNotes.forEach(note => {
+                if (isClustered) {
+                    const idx = note.cluster === 'A' ? 0 : note.cluster === 'B' ? 1 : 2;
+                    note.targetX = centers[idx].x + (Math.random() * 100 - 50);
+                    note.targetY = centers[idx].y + (Math.random() * 100 - 50);
+                } else {
+                    const init = INITIAL_DATA.find(n => n.id === note.id);
+                    note.targetX = init.x;
+                    note.targetY = init.y;
+                }
+            });
+            updateClusterLabels();
+            if (isClustered) {
+                btn.classList.add('bg-purple-600', 'text-white'); btn.classList.remove('bg-white', 'text-slate-700');
+                btn.querySelector('span').textContent = '還原視圖';
+            } else {
+                btn.classList.remove('bg-purple-600', 'text-white'); btn.classList.add('bg-white', 'text-slate-700');
+                btn.querySelector('span').textContent = '啟動 Gemini 語意聚類';
+            }
+        }
+
+        // --- 智能編輯器 & 鏡像評量 ---
+        let typingInterval;
+        function simulateTyping() {
+            const editor = document.getElementById('mockEditor');
+            const container = document.getElementById('aiPopupContainer');
+            resetEditor(); 
+            const fullText = "我覺得樹葉就像是在吃陽光，把光變成能量。這跟小美之前說的有點像...";
+            let i = 0;
+            typingInterval = setInterval(() => {
+                editor.value += fullText.charAt(i);
+                editor.scrollTop = editor.scrollHeight;
+                i++;
+                if (i === 12) showAiPopup(container, "💡 專家詞彙轉化", "你是指「光合作用」嗎？建議使用更精確的學科語言。");
+                if (i === 25) showAiPopup(container, "🔗 引用建議", "偵測到引用意圖。是否要正式引用 [小美] 關於『反射光譜』的筆記？");
+                if (i >= fullText.length) clearInterval(typingInterval);
+            }, 60);
+        }
+        function showAiPopup(container, title, msg) {
+            const div = document.createElement('div');
+            div.className = "bg-white p-3 rounded-lg shadow-xl border-l-4 border-indigo-500 animate-[bounce_0.5s_ease-out] mb-3";
+            div.innerHTML = `<div class="font-bold text-xs text-indigo-700 mb-1">${title}</div><div class="text-xs text-slate-600">${msg}</div>`;
+            container.appendChild(div);
+        }
+        function resetEditor() {
+            clearInterval(typingInterval);
+            document.getElementById('mockEditor').value = "";
+            document.getElementById('aiPopupContainer').innerHTML = "";
+        }
+        let mirrorChartInstance = null;
+        function initMirrorChart() {
+            if (mirrorChartInstance) return;
+            const ctx = document.getElementById('radarChart').getContext('2d');
+            mirrorChartInstance = new Chart(ctx, {
+                type: 'radar',
+                data: {
+                    labels: ['❓ 待解疑問', '⚡ 延伸建構', '🚀 提出反證', '⚠️ 精進觀點'],
+                    datasets: [{
+                        label: '我的思考習慣', data: [90, 40, 30, 60], fill: true, backgroundColor: 'rgba(99, 102, 241, 0.2)', borderColor: 'rgb(99, 102, 241)', pointBackgroundColor: 'rgb(99, 102, 241)',
+                    }, {
+                        label: '班級平均', data: [60, 60, 50, 50], fill: true, backgroundColor: 'rgba(203, 213, 225, 0.2)', borderColor: 'rgb(203, 213, 225)', pointRadius: 0
+                    }]
+                },
+                options: { responsive: true, maintainAspectRatio: false, scales: { r: { beginAtZero: true, suggestedMax: 100 } } }
+            });
+        }
+        function switchTab(tabId) {
+            ['canvas', 'editor', 'rise', 'mirror'].forEach(id => {
+                document.getElementById('view-' + id).classList.add('hidden');
+                document.getElementById('btn-' + id).classList.remove('active');
+            });
+            document.getElementById('view-' + tabId).classList.remove('hidden');
+            document.getElementById('btn-' + tabId).classList.add('active');
+            if (tabId === 'rise') renderRiseList();
+            if (tabId === 'mirror') initMirrorChart();
+        }
+
+        window.onload = function() {
+            initCanvasDom();
+            requestAnimationFrame(animationLoop);
+            document.getElementById('cluster-button').addEventListener('click', toggleCluster);
+            window.addEventListener('resize', () => { if(isClustered) toggleCluster(); });
+        };
+    </script>
+</body>
+</html>
